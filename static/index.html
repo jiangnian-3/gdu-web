@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f2f7f2">
+<title>磁盘占用分析</title>
+<style>
+:root{color-scheme:light;--page:#f2f7f2;--ink:#202722;--muted:#505b54;--line:#c5cec6;--bar:#c9f5d2;--bar-strong:#b5ecc1;--icon:#536057;--accent:#285c3a;--sel:#dcebdd;--row-h:64px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--page);color:var(--ink);font-family:Roboto,"Noto Sans CJK SC","Noto Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{border:0;background:transparent;cursor:pointer}
+#app{height:100%;height:100dvh;display:flex;flex-direction:column;min-width:0;overflow:hidden}
+.topbar{min-height:88px;padding:10px 12px 10px max(12px,env(safe-area-inset-left));display:flex;align-items:center;gap:8px;background:var(--page);border-bottom:1px solid rgba(0,0,0,.025);flex-shrink:0}
+.icon-button{width:38px;height:42px;flex:0 0 38px;display:grid;place-items:center;border-radius:50%;color:var(--icon)}
+.icon-button:active,.kind-button:active{background:#e3eae3}
+.icon-button svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.title-block{min-width:0;flex:1;align-self:center;overflow:hidden}
+.title{font-size:23px;font-weight:500;line-height:1.16;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pathline{font-size:14px;line-height:1.35;color:#313a33;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.header-actions{display:flex;align-items:center;gap:0;flex:0 0 auto}
+.sort-select{appearance:none;width:38px;height:42px;padding:0;color:transparent;background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23536057' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 6h16M7 12h10m-7 6h4'/%3E%3C/svg%3E") center/23px no-repeat;border-radius:50%;cursor:pointer}
+.sort-select:focus{outline:0}
+.sort-select option{color:#202722}
+.searchbar{display:none;padding:8px 16px 10px;background:var(--page);flex-shrink:0}
+.searchbar.open{display:flex;gap:8px;align-items:center}
+.searchbar input{height:40px;flex:1;min-width:0;border:1px solid var(--line);border-radius:8px;padding:0 12px;background:#fff;font-size:16px;outline-color:var(--accent)}
+.searchbar button{height:38px;padding:0 10px;border-radius:6px;color:var(--muted)}
+.selectionbar{display:none;align-items:center;justify-content:space-between;gap:8px;padding:10px 16px;background:#e7f0e8;border-bottom:1px solid var(--line);flex-shrink:0}
+.selectionbar.show{display:flex}
+.selection-count{font-size:16px;font-weight:600;white-space:nowrap}
+.selection-actions{display:flex;align-items:center;gap:6px}
+.action-button{padding:8px 12px;border-radius:8px;font-size:14px;white-space:nowrap}
+.action-button.danger{background:#315e3e;color:white;font-weight:600}
+.action-button.quiet{color:var(--muted)}
+#listViewport{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;position:relative;scrollbar-width:thin;scrollbar-color:#b6c0b7 transparent}
+#list{width:100%;min-height:100%;overflow:hidden}
+.virtual-spacer{width:1px;pointer-events:none}
+.entry-row{height:var(--row-h);width:100%;display:flex;align-items:center;gap:14px;padding:0 16px 0 20px;position:relative;overflow:hidden;border-bottom:1px solid var(--line);background:linear-gradient(to right,var(--bar) 0,var(--bar) var(--ratio),transparent var(--ratio),transparent 100%);touch-action:pan-y;user-select:none}
+.entry-row.selected{background-color:var(--sel);box-shadow:inset 0 0 0 2px #82a78a}
+.entry-icon{width:26px;height:26px;flex:0 0 26px;color:var(--icon);position:relative;z-index:1}
+.entry-icon svg{width:100%;height:100%;fill:#bcc9bf;stroke:currentColor;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+.entry-main{min-width:0;flex:1;align-self:stretch;display:flex;flex-direction:column;justify-content:center;gap:2px;position:relative;z-index:1}
+.entry-name{font-size:16px;font-weight:600;line-height:1.27;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.entry-detail{font-size:14px;font-weight:500;line-height:1.25;color:#465149;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kind-button{position:relative;z-index:2;flex:0 0 auto;min-width:43px;max-width:78px;padding:7px 0 7px 4px;text-align:right;font-size:15px;color:#3f4942;white-space:nowrap;border-radius:5px}
+.empty-state{padding:40px 18px;text-align:center;color:var(--muted);font-size:15px}
+.loading-state{height:100%;min-height:220px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;color:var(--muted);padding:24px;text-align:center}
+.spinner{width:28px;height:28px;border:3px solid #d8e1d9;border-top-color:#52785b;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.scan-hint{font-size:13px;line-height:1.5;max-width:310px}
+#treemapViewport{display:none;flex:1;min-height:0;padding:8px;overflow:auto}
+#treemap{width:100%;height:min(100%,760px);min-height:320px;position:relative;overflow:hidden;background:#e8efe9;border:1px solid var(--line)}
+.tile{position:absolute;overflow:hidden;border:2px solid var(--page);border-radius:2px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:5px;color:#203126;cursor:pointer;min-width:0;min-height:0}
+.tile.dir{background:#bfecc9}.tile.file{background:#e2eee4}.tile:nth-child(3n){filter:saturate(.88) brightness(1.02)}
+.tile-name{font-size:clamp(11px,3vw,15px);font-weight:650;line-height:1.2;max-width:100%;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.tile-size{font-size:clamp(10px,2.6vw,13px);margin-top:4px;color:#4a5a4d}
+.view-list #treemapViewport{display:none}
+.view-map #listViewport{display:none}
+.view-map #treemapViewport{display:block}
+.view-map #treemap{height:100%;min-height:100%}
+.toast{position:fixed;z-index:20;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translate(-50%,20px);opacity:0;pointer-events:none;max-width:calc(100vw - 32px);padding:12px 18px;border-radius:8px;background:#29332c;color:#fff;font-size:14px;box-shadow:0 4px 18px #0003;transition:opacity .2s,transform .2s;white-space:normal;text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.modal-backdrop{display:none;position:fixed;inset:0;z-index:30;background:#0005;align-items:flex-end;justify-content:center;padding:16px 12px max(16px,env(safe-area-inset-bottom))}
+.modal-backdrop.show{display:flex}
+.modal{width:min(100%,430px);background:#f8fbf8;border-radius:16px;padding:18px 18px 14px;box-shadow:0 8px 36px #0003}
+.modal h2{font-size:19px;margin:0 0 10px;font-weight:650}
+.modal p{font-size:14px;line-height:1.5;color:var(--muted);margin:0 0 12px;overflow-wrap:anywhere}
+.modal .modal-path{font-size:13px;max-height:74px;overflow:auto;padding:8px;background:#edf3ee;border-radius:6px}
+.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.modal-actions button{padding:10px 14px;border-radius:8px;font-size:14px}
+.modal-actions .confirm{background:#315e3e;color:#fff;font-weight:600}
+.modal-actions .confirm.delete{background:#a43c31}
+@media(max-width:360px){.topbar{gap:4px;padding-left:8px;padding-right:7px}.icon-button{width:34px;flex-basis:34px}.title{font-size:21px}.entry-row{padding-left:14px;gap:10px}.entry-name{font-size:15px}.kind-button{min-width:38px;font-size:14px}}
+@media(min-width:760px){.topbar{padding-left:24px;padding-right:24px}.entry-row{padding-left:28px;padding-right:28px}.entry-name{font-size:17px}.entry-detail{font-size:15px}}
+</style>
+</head>
+<body>
+<div id="app" class="view-list">
+  <header class="topbar">
+    <button class="icon-button" id="backButton" aria-label="返回" title="返回"><svg viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></button>
+    <div class="title-block"><div class="title" id="title">磁盘分析</div><div class="pathline" id="pathline"></div></div>
+    <div class="header-actions">
+      <button class="icon-button" id="searchButton" aria-label="搜索" title="搜索"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.6"/><path d="m16 16 4.5 4.5"/></svg></button>
+      <select class="sort-select" id="sortSelect" aria-label="排序" title="排序"><option value="size">按大小</option><option value="name">按名称</option><option value="time">按时间</option></select>
+      <button class="icon-button" id="viewButton" aria-label="切换方块图" title="切换视图"><svg id="viewIcon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg></button>
+      <button class="icon-button" id="refreshButton" aria-label="重新扫描" title="重新扫描"><svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.8-2L20 9M4 15l2.6 2a7 7 0 0 0 11.8-2"/></svg></button>
+    </div>
+  </header>
+  <div class="searchbar" id="searchbar"><input id="searchInput" type="search" placeholder="搜索当前目录" autocomplete="off"><button id="closeSearch">取消</button></div>
+  <div class="selectionbar" id="selectionbar"><div class="selection-count" id="selectionCount">已选 0 项</div><div class="selection-actions"><button class="action-button quiet" id="clearSelection">取消</button><button class="action-button danger" id="deleteSelected">移入回收站</button></div></div>
+  <main id="listViewport"><div id="list"><div class="loading-state"><span class="spinner"></span><span>正在读取 gdu 扫描结果…</span></div></div></main>
+  <main id="treemapViewport"><div id="treemap"></div></main>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<div class="modal-backdrop" id="modalBackdrop" role="dialog" aria-modal="true"><div class="modal"><h2 id="modalTitle">确认操作</h2><p id="modalText"></p><div class="modal-path" id="modalPath"></div><div class="modal-actions"><button id="modalCancel">取消</button><button class="confirm delete" id="modalConfirm">移入回收站</button></div></div></div>
+<script>
+(() => {
+  'use strict';
+  const ROOT = '/data/data/com.termux/files';
+  const PAGE_SIZE = 100;
+  const ROW_HEIGHT = 64;
+  const listViewport = document.getElementById('listViewport');
+  const list = document.getElementById('list');
+  const app = document.getElementById('app');
+  const $ = (id) => document.getElementById(id);
+  const state = {path: ROOT, parent: null, title: '磁盘分析', items: [], total: 0, offset: 0, sort: 'size', query: '', view: 'list', loading: false, hasMore: false, requestId: 0, selected: new Set(), scan: null, pendingDelete: []};
+  let toastTimer = 0;
+  let longPressTimer = 0;
+  let longPressPath = null;
+  let suppressNextClick = false;
+
+  const icons = {
+    folder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H10l2 2h7.5A1.5 1.5 0 0 1 21 8.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>',
+    file: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l5 5v12H6z"/><path d="M14 3.5v5h5"/></svg>'
+  };
+  const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const formatSize = (bytes) => {
+    let n = Math.max(0, Number(bytes) || 0);
+    if (n < 1000) return `${Math.round(n)} B`;
+    const units = ['kB','MB','GB','TB','PB'];
+    n /= 1024;
+    let i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    const digits = n < 10 ? 1 : 0;
+    return `${n.toFixed(digits)} ${units[i]}`;
+  };
+  const showToast = (message) => {
+    $('toast').textContent = message;
+    $('toast').classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2600);
+  };
+  const api = async (url, options = {}) => {
+    const response = await fetch(url, {headers: {'Content-Type':'application/json'}, ...options});
+    let body = {};
+    try { body = await response.json(); } catch (_) {}
+    if (!response.ok && response.status !== 202) throw new Error(body.error || `请求失败 (${response.status})`);
+    return {response, body};
+  };
+  const updateHeader = (folder = null) => {
+    const parts = state.path.split('/').filter(Boolean);
+    $('title').textContent = state.path === ROOT ? 'Termux' : (folder?.name || (parts.at(-1) || '磁盘分析'));
+    $('pathline').textContent = state.path;
+    $('pathline').title = state.path;
+    $('backButton').disabled = state.path === ROOT;
+    $('backButton').style.opacity = state.path === ROOT ? '.45' : '1';
+  };
+  const renderSelection = () => {
+    const active = state.selected.size > 0;
+    $('selectionbar').classList.toggle('show', active);
+    $('selectionCount').textContent = `已选 ${state.selected.size} 项`;
+    document.querySelectorAll('.entry-row').forEach(row => row.classList.toggle('selected', state.selected.has(row.dataset.path)));
+  };
+  const getRowRange = () => {
+    const visible = Math.max(1, Math.ceil(listViewport.clientHeight / ROW_HEIGHT));
+    const first = Math.max(0, Math.floor(listViewport.scrollTop / ROW_HEIGHT) - 12);
+    return [first, Math.min(state.items.length, first + visible + 24)];
+  };
+  const renderList = () => {
+    if (state.view !== 'list') return;
+    if (!state.items.length && !state.loading) {
+      list.innerHTML = `<div class="empty-state">${state.query ? '没有匹配项目' : '此目录为空'}</div>`;
+      return;
+    }
+    const [start, end] = getRowRange();
+    const top = start * ROW_HEIGHT;
+    const bottom = Math.max(0, (state.items.length - end) * ROW_HEIGHT);
+    let html = `<div class="virtual-spacer" style="height:${top}px"></div>`;
+    for (let i = start; i < end; i++) {
+      const item = state.items[i];
+      const ratio = Math.max(0, Math.min(1, Number(item.ratio) || 0));
+      const isDir = item.type === 'directory';
+      const secondary = isDir ? `${formatSize(item.size)} (${item.item_count || 0} 个项目)` : formatSize(item.size);
+      html += `<div class="entry-row${state.selected.has(item.path) ? ' selected' : ''}" data-path="${escapeHtml(item.path)}" data-type="${item.type}" style="--ratio:${(ratio * 100).toFixed(3)}%">
+        <span class="entry-icon">${isDir ? icons.folder : icons.file}</span>
+        <span class="entry-main"><span class="entry-name">${escapeHtml(item.name)}</span><span class="entry-detail">${escapeHtml(secondary)}</span></span>
+        <button class="kind-button" aria-label="${isDir ? '目录操作' : '文件操作'}" data-action="menu">${isDir ? '目录' : '文件'}</button>
+      </div>`;
+    }
+    html += `<div class="virtual-spacer" style="height:${bottom}px"></div>`;
+    if (state.loading && state.items.length === 0) html += `<div class="loading-state"><span class="spinner"></span><span>正在读取目录…</span></div>`;
+    list.innerHTML = html;
+    if (state.hasMore) maybeLoadMore();
+  };
+  const makeQuery = (path, offset = 0, limit = PAGE_SIZE) => {
+    const params = new URLSearchParams({path, offset:String(offset), limit:String(limit), sort:state.sort});
+    if (state.query) params.set('q', state.query);
+    return `/api/tree?${params}`;
+  };
+  const loadFolder = async (path, push = false) => {
+    const requestId = ++state.requestId;
+    state.loading = true;
+    state.path = path || ROOT;
+    state.items = [];
+    state.offset = 0;
+    state.total = 0;
+    state.hasMore = false;
+    state.parent = null;
+    state.selected.clear();
+    listViewport.scrollTop = 0;
+    updateHeader();
+    renderSelection();
+    renderList();
+    if (push) history.pushState({path:state.path}, '', `#${encodeURIComponent(state.path)}`);
+    try {
+      const {body} = await api(makeQuery(state.path, 0));
+      if (requestId !== state.requestId) return;
+      state.title = body.name;
+      state.parent = body.parent;
+      state.total = body.total;
+      state.items = body.items || [];
+      state.offset = state.items.length;
+      state.hasMore = state.offset < state.total;
+      state.loading = false;
+      updateHeader(body);
+      if (state.view === 'list') renderList(); else renderTreemap();
+    } catch (error) {
+      if (requestId !== state.requestId) return;
+      state.loading = false;
+      list.innerHTML = `<div class="empty-state">读取失败：${escapeHtml(error.message)}</div>`;
+      showToast(error.message);
+    }
+  };
+  let morePending = false;
+  const loadMore = async () => {
+    if (morePending || state.loading || !state.hasMore || state.view !== 'list') return;
+    morePending = true;
+    const requestId = state.requestId;
+    try {
+      const {body} = await api(makeQuery(state.path, state.offset));
+      if (requestId !== state.requestId) return;
+      state.items.push(...(body.items || []));
+      state.offset += (body.items || []).length;
+      state.hasMore = state.offset < state.total;
+      renderList();
+      if (state.hasMore && !body.items?.length) state.hasMore = false;
+    } catch (error) { showToast(error.message); }
+    finally { morePending = false; }
+  };
+  const maybeLoadMore = () => {
+    if (state.hasMore && !morePending && listViewport.scrollHeight - listViewport.scrollTop - listViewport.clientHeight < 520) loadMore();
+  };
+  const loadTreemapData = async () => {
+    const params = new URLSearchParams({path:state.path, offset:'0', limit:'50', sort:'size'});
+    if (state.query) params.set('q', state.query);
+    const {body} = await api(`/api/tree?${params}`);
+    return body.items || [];
+  };
+  const squarify = (items, width, height) => {
+    if (!items.length || width <= 0 || height <= 0) return [];
+    const total = items.reduce((s, item) => s + Math.max(1, Number(item.size) || 0), 0);
+    const area = width * height;
+    const data = items.map(item => ({item, area: Math.max(1, Number(item.size) || 0) / total * area}));
+    const result = [];
+    let x = 0, y = 0, w = width, h = height, row = [];
+    const worst = (arr, side) => {
+      if (!arr.length) return Infinity;
+      const sum = arr.reduce((s, v) => s + v.area, 0);
+      const max = Math.max(...arr.map(v => v.area));
+      const min = Math.min(...arr.map(v => v.area));
+      return Math.max((side * side * max) / (sum * sum), (sum * sum) / (side * side * min));
+    };
+    const place = (arr) => {
+      const sum = arr.reduce((s, v) => s + v.area, 0);
+      if (w >= h) {
+        const strip = h ? sum / h : 0;
+        let yy = y;
+        for (const v of arr) { const hh = strip ? v.area / strip : 0; result.push({item:v.item,x,y:yy,w:strip,h:hh}); yy += hh; }
+        x += strip; w = Math.max(0, w - strip);
+      } else {
+        const strip = w ? sum / w : 0;
+        let xx = x;
+        for (const v of arr) { const ww = strip ? v.area / strip : 0; result.push({item:v.item,x:xx,y,w:ww,h:strip}); xx += ww; }
+        y += strip; h = Math.max(0, h - strip);
+      }
+    };
+    const side = () => Math.min(w, h);
+    for (const item of data) {
+      const candidate = row.concat(item);
+      if (!row.length || worst(candidate, side()) <= worst(row, side())) row = candidate;
+      else { place(row); row = [item]; }
+    }
+    if (row.length) place(row);
+    return result;
+  };
+  const renderTreemap = async () => {
+    const container = $('treemap');
+    container.innerHTML = '<div class="loading-state"><span class="spinner"></span><span>正在绘制当前目录 Top 50…</span></div>';
+    try {
+      const items = await loadTreemapData();
+      const bounds = container.getBoundingClientRect();
+      const width = bounds.width || container.clientWidth || window.innerWidth - 16;
+      const height = bounds.height || container.clientHeight || window.innerHeight - 120;
+      if (!items.length) { container.innerHTML = '<div class="empty-state">此目录为空</div>'; return; }
+      const boxes = squarify(items, width, height);
+      container.innerHTML = boxes.map((box, index) => {
+        const item = box.item;
+        const dir = item.type === 'directory';
+        const minSide = Math.min(box.w, box.h);
+        const label = minSide < 40 ? '' : `<span class="tile-name">${escapeHtml(item.name)}</span><span class="tile-size">${formatSize(item.size)}</span>`;
+        return `<button class="tile ${dir?'dir':'file'}" data-path="${escapeHtml(item.path)}" data-type="${item.type}" title="${escapeHtml(item.name)} · ${formatSize(item.size)}" style="left:${box.x}px;top:${box.y}px;width:${Math.max(0,box.w)}px;height:${Math.max(0,box.h)}px">${label}</button>`;
+      }).join('');
+      container.querySelectorAll('.tile').forEach(tile => tile.addEventListener('click', () => {
+        const path = tile.dataset.path;
+        if (tile.dataset.type === 'directory') loadFolder(path, true);
+        else askDelete([path], '移入回收站？');
+      }));
+    } catch (error) { container.innerHTML = `<div class="empty-state">绘制失败：${escapeHtml(error.message)}</div>`; }
+  };
+  const setView = (view) => {
+    state.view = view;
+    app.classList.toggle('view-list', view === 'list');
+    app.classList.toggle('view-map', view === 'map');
+    $('viewButton').setAttribute('aria-label', view === 'list' ? '切换方块图' : '切换列表');
+    $('viewIcon').innerHTML = view === 'list'
+      ? '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>'
+      : '<path d="M4 5h16M4 10h16M4 15h16M4 20h16"/>';
+    if (view === 'map') renderTreemap(); else renderList();
+  };
+  const toggleSelect = (path) => {
+    if (state.selected.has(path)) state.selected.delete(path); else state.selected.add(path);
+    renderSelection();
+  };
+  const askDelete = (paths, title = '移入回收站？') => {
+    state.pendingDelete = [...new Set(paths)];
+    $('modalTitle').textContent = title;
+    $('modalText').textContent = state.pendingDelete.length > 1 ? `确认将 ${state.pendingDelete.length} 个项目移入 ~/.trash/？` : '确认将此项目移入 ~/.trash/？项目不会立即永久删除。';
+    $('modalPath').textContent = state.pendingDelete.length === 1 ? state.pendingDelete[0] : state.pendingDelete.join('\n');
+    $('modalBackdrop').classList.add('show');
+  };
+  const closeModal = () => $('modalBackdrop').classList.remove('show');
+  const confirmDelete = async () => {
+    const paths = state.pendingDelete;
+    if (!paths.length) return closeModal();
+    $('modalConfirm').disabled = true;
+    $('modalConfirm').textContent = '正在移动…';
+    try {
+      const {body} = await api('/api/delete', {method:'POST', body:JSON.stringify({paths})});
+      closeModal();
+      state.selected.clear();
+      if (body.moved?.length) showToast(`已移入回收站：${body.moved.length} 项`);
+      if (body.errors?.length) showToast(`有 ${body.errors.length} 项未能移动`);
+      await loadFolder(state.path, false);
+    } catch (error) { showToast(error.message); }
+    finally { $('modalConfirm').disabled = false; $('modalConfirm').textContent = '移入回收站'; }
+  };
+  const showItemActions = (item) => {
+    const path = item.path;
+    $('modalTitle').textContent = item.type === 'directory' ? '目录操作' : '文件操作';
+    $('modalText').textContent = `${item.type === 'directory' ? '目录' : '文件'} · ${formatSize(item.size)}${item.type === 'directory' ? ` · ${item.item_count || 0} 个项目` : ''}`;
+    $('modalPath').textContent = path;
+    state.pendingDelete = [path];
+    $('modalConfirm').textContent = '移入回收站';
+    $('modalConfirm').classList.add('delete');
+    $('modalBackdrop').classList.add('show');
+  };
+  const findItem = (path) => state.items.find(item => item.path === path);
+
+  list.addEventListener('pointerdown', event => {
+    const row = event.target.closest('.entry-row');
+    if (!row || event.target.closest('.kind-button')) return;
+    clearTimeout(longPressTimer);
+    longPressPath = row.dataset.path;
+    longPressTimer = setTimeout(() => {
+      if (!longPressPath) return;
+      suppressNextClick = true;
+      toggleSelect(longPressPath);
+      if (navigator.vibrate) navigator.vibrate(22);
+      longPressPath = null;
+    }, 430);
+  });
+  const cancelLongPress = () => { clearTimeout(longPressTimer); longPressPath = null; };
+  list.addEventListener('pointerup', cancelLongPress);
+  list.addEventListener('pointercancel', cancelLongPress);
+  list.addEventListener('pointerleave', cancelLongPress);
+  list.addEventListener('contextmenu', event => {
+    const row = event.target.closest('.entry-row');
+    if (!row) return;
+    event.preventDefault();
+    toggleSelect(row.dataset.path);
+  });
+  list.addEventListener('click', event => {
+    const row = event.target.closest('.entry-row');
+    if (!row) return;
+    if (suppressNextClick) { suppressNextClick = false; event.preventDefault(); return; }
+    const item = findItem(row.dataset.path);
+    if (!item) return;
+    if (event.target.closest('.kind-button')) { showItemActions(item); return; }
+    if (state.selected.size) { toggleSelect(item.path); return; }
+    if (item.type === 'directory') loadFolder(item.path, true);
+    else showItemActions(item);
+  });
+  listViewport.addEventListener('scroll', () => { renderList(); maybeLoadMore(); }, {passive:true});
+  const goUp = () => {
+    if (state.path === ROOT) return;
+    const target = state.parent || ROOT;
+    history.replaceState({path:target}, '', `#${encodeURIComponent(target)}`);
+    loadFolder(target, false);
+  };
+  $('backButton').addEventListener('click', () => {
+    if (state.path === ROOT) return;
+    if (state.selected.size) { state.selected.clear(); renderSelection(); return; }
+    goUp();
+  });
+  $('pathline').addEventListener('click', goUp);
+  $('searchButton').addEventListener('click', () => {
+    $('searchbar').classList.toggle('open');
+    if ($('searchbar').classList.contains('open')) { $('searchInput').focus(); }
+    else { $('searchInput').value = ''; state.query = ''; loadFolder(state.path, false); }
+  });
+  let searchTimer = 0;
+  $('searchInput').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { state.query = $('searchInput').value.trim(); loadFolder(state.path, false); }, 220);
+  });
+  $('closeSearch').addEventListener('click', () => {
+    $('searchInput').value = ''; state.query = ''; $('searchbar').classList.remove('open'); loadFolder(state.path, false);
+  });
+  $('sortSelect').addEventListener('change', () => { state.sort = $('sortSelect').value; loadFolder(state.path, false); });
+  $('viewButton').addEventListener('click', () => setView(state.view === 'list' ? 'map' : 'list'));
+  $('refreshButton').addEventListener('click', async () => {
+    showToast('正在重新扫描，现有列表可继续使用');
+    try {
+      await api('/api/scan?refresh=1');
+      pollScan(true);
+    } catch (error) { showToast(error.message); }
+  });
+  $('clearSelection').addEventListener('click', () => { state.selected.clear(); renderSelection(); renderList(); });
+  $('deleteSelected').addEventListener('click', () => askDelete([...state.selected], '批量移入回收站？'));
+  $('modalCancel').addEventListener('click', closeModal);
+  $('modalConfirm').addEventListener('click', confirmDelete);
+  $('modalBackdrop').addEventListener('click', event => { if (event.target === $('modalBackdrop')) closeModal(); });
+  window.addEventListener('resize', () => { if (state.view === 'map') renderTreemap(); else renderList(); });
+  window.addEventListener('popstate', event => {
+    const path = event.state?.path || decodeURIComponent(location.hash.slice(1)) || ROOT;
+    loadFolder(path, false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      if ($('modalBackdrop').classList.contains('show')) closeModal();
+      else if (state.selected.size) { state.selected.clear(); renderSelection(); renderList(); }
+      else if (state.path !== ROOT) goUp();
+    }
+  });
+  const pollScan = async (refreshCurrent = false) => {
+    for (let i = 0; i < 900; i++) {
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      try {
+        const {response, body} = await api('/api/scan');
+        if (body.ready && body.scan?.running === false && body.scan?.finished) {
+          if (refreshCurrent) { showToast('扫描完成'); await loadFolder(state.path, false); }
+          return;
+        }
+        if (body.ready && !body.scan?.running) return;
+        if (!response.ok && response.status !== 202) throw new Error(body.error || '扫描失败');
+      } catch (error) { showToast(error.message); return; }
+    }
+  };
+  const initialize = async () => {
+    try {
+      let {response, body} = await api('/api/scan');
+      if (response.status === 202 || !body.ready) {
+        list.innerHTML = `<div class="loading-state"><span class="spinner"></span><span>gdu 正在扫描磁盘…</span><span class="scan-hint">首次扫描约需数十秒。扫描结果生成后会自动显示；期间请保持此页面打开。</span></div>`;
+        pollScan(true);
+        return;
+      }
+      state.scan = body;
+      await loadFolder(ROOT, false);
+    } catch (error) {
+      list.innerHTML = `<div class="empty-state">启动失败：${escapeHtml(error.message)}</div>`;
+      showToast(error.message);
+    }
+  };
+  const initialHash = location.hash ? decodeURIComponent(location.hash.slice(1)) : '';
+  if (initialHash && initialHash.startsWith(ROOT)) state.path = initialHash;
+  history.replaceState({path:state.path}, '', location.pathname + location.search + (location.hash || ''));
+  initialize();
+})();
+</script>
+</body>
+</html>
